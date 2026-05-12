@@ -75,8 +75,8 @@ if ! command -v mix &>/dev/null; then
   EXEC_SH="$("$SCRIPT_DIR/_find-devcontainer-exec.sh")" || exit 1
   EXEC_ENV_ARGS=()
   for v in "${ENV_ARGS[@]}"; do EXEC_ENV_ARGS+=(-e "$v"); done
-  log "exec: $EXEC_SH ${EXEC_ENV_ARGS[*]} bash .agents/agents/scripts/code-quality-check.sh ${BEHAVIOR_FLAGS[*]} $*"
-  exec "$EXEC_SH" "${EXEC_ENV_ARGS[@]}" bash .agents/agents/scripts/code-quality-check.sh "${BEHAVIOR_FLAGS[@]}" "$@"
+  log "exec: $EXEC_SH ${EXEC_ENV_ARGS[*]} bash .agents/agents/scripts/code-quality-check.sh ${BEHAVIOR_FLAGS[*]:-} $*"
+  exec "$EXEC_SH" "${EXEC_ENV_ARGS[@]}" bash .agents/agents/scripts/code-quality-check.sh ${BEHAVIOR_FLAGS:+"${BEHAVIOR_FLAGS[@]}"} "$@"
 fi
 
 log "mix found, running locally"
