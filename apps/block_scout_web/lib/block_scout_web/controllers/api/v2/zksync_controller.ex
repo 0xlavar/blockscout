@@ -5,7 +5,7 @@ defmodule BlockScoutWeb.API.V2.ZkSyncController do
 
   import BlockScoutWeb.Chain,
     only: [
-      next_page_params: 5,
+      next_page_params: 4,
       paging_options: 1,
       split_list_by_page: 1
     ]
@@ -60,19 +60,13 @@ defmodule BlockScoutWeb.API.V2.ZkSyncController do
     description: "Retrieves a paginated list of ZkSync rollup batches, newest first.",
     parameters:
       base_params() ++
-        define_paging_params([
-          "number",
-          "items_count"
-        ]),
+        define_paging_params(["number"]),
     responses: [
       ok:
         {"List of batches.", "application/json",
          paginated_response(
            items: Schemas.ZkSync.BatchListItem,
-           next_page_params_example: %{
-             "items_count" => 50,
-             "number" => 502_655
-           }
+           next_page_params_example: %{"number" => 502_655}
          )},
       unprocessable_entity: JsonErrorResponse.response()
     ]
@@ -95,7 +89,6 @@ defmodule BlockScoutWeb.API.V2.ZkSyncController do
         next_page,
         batches,
         params,
-        false,
         fn %TransactionBatch{number: number} -> %{number: number} end
       )
 
