@@ -46,6 +46,12 @@ All paths are relative to `apps/block_scout_web/lib/block_scout_web/`. Most endp
 
 **On router coverage of the public spec:** `specs/public.ex` builds `paths` via `Paths.from_router(ApiRouter)`, which picks up everything reachable from `api_router.ex` — including endpoints declared in the sub-routers that `api_router.ex` `forward`s to (api-key, utils, address-badges). Only `TokensApiV2Router` and `SmartContractsApiV2Router` need the extra `Paths.from_routes(...)` merges in `public.ex` because their prefixes are stripped by Phoenix `forward` and must be re-added. A new annotated endpoint placed in any of the other sub-routers needs no extra wiring beyond the `forward` that already exists in `api_router.ex`.
 
+## Leaf-schemas catalog (bootstrap step)
+
+Before any workflow below, invoke the `leaf-schemas-cataloger` agent (prompt: `Refresh the leaf-schemas catalog if stale.`). It maintains a compact catalog of every leaf type schema under `schemas/api/v2/general/` at `references/cache/leaf-schemas/catalog.md` (auto-generated, gitignored). Read that file when picking a primitive leaf type for a response property or parameter `schema:`.
+
+**Fallback:** if the agent fails or the catalog is unavailable, glob `apps/block_scout_web/lib/block_scout_web/schemas/api/v2/general/*.ex` and read individual leaf files as needed.
+
 ## Core patterns
 
 ### The operation macro
@@ -241,44 +247,8 @@ For each parameter the controller reads:
    - **No meaningful overlap** — create a standalone schema.
 3. **If no suitable schema exists**, create one following the conventions in `references/schema-conventions.md`. The schema's properties must match the view's output keys exactly.
 4. **Deduplicate against existing domain schemas.** Before finalizing properties, compare each inline `%Schema{type: :object}` block and each `%Schema{type: :string, enum: [...]}` definition in the new schema against properties in the existing schemas found in step 1. If an identical structure already exists in another schema in the same domain directory, extract it into a shared leaf schema module and reference it from both schemas. This avoids drift when the structure changes and consolidates Ecto.Enum sync comments to one location. See `references/schema-conventions.md` section "Domain-scoped shared schemas" for templates. Recipe D in `references/oastools-audit-recipes.md` enumerates every inline enum across the spec — group by `.enum` to find duplicates mechanically.
-5. **Model polymorphic sub-objects.** If Step 1 identified a property whose structure varies based on a discriminator field (e.g., a `data_availability` object that changes shape depending on `batch_data_container`), a single flat `%Schema{type: :object}` with only the common fields will be incomplete — the variant-specific fields won't be documented or validated. Use `oneOf` to declare each variant explicitly. Each variant is a `%Schema{type: :object}` with its own properties, `required` list, and `additionalProperties: false`. The discriminator field appears in every variant. If the view has a catch-all branch (e.g., `value -> %{"field" => to_string(value)}`), model it as the minimal variant containing only the discriminator. For existing precedent, see `transaction.ex` (`revert_reason` property).
-   **Constrain the discriminator per variant.** Each variant's discriminator property must be narrowed to the specific value(s) that identify it — use an inline `%Schema{type: :string, enum: [...]}` instead of referencing the shared enum schema. This prevents logically invalid combinations from passing validation. Template:
-   ```elixir
-   data_availability: %Schema{
-     oneOf: [
-       # Variant: nil / in_blob4844 / in_calldata (no extra fields)
-       %Schema{
-         type: :object,
-         properties: %{
-           batch_data_container: %Schema{type: :string, enum: ["in_blob4844", "in_calldata"], nullable: true}
-         },
-         required: [:batch_data_container],
-         additionalProperties: false
-       },
-       # Variant: in_anytrust
-       %Schema{
-         type: :object,
-         properties: %{
-           batch_data_container: %Schema{type: :string, enum: ["in_anytrust"]},
-           data_hash: %Schema{type: :string, nullable: true},
-           timeout: %Schema{type: :string, nullable: true},
-           bls_signature: %Schema{type: :string, nullable: true},
-           signers: %Schema{type: :array, items: %Schema{type: :string}}
-         },
-         required: [:batch_data_container, :data_hash, :timeout, :bls_signature, :signers],
-         additionalProperties: false
-       },
-       # ... additional variants (each with its own enum constraint)
-     ],
-     description: "Data availability info. Structure varies by `batch_data_container`."
-   }
-   ```
-   For 2-3 simple variants, inline schemas inside the `oneOf` list are fine. For more variants or cross-schema reuse, extract each into a domain schema module. Note: `discriminator:` (the OpenAPI 3.0 keyword) is optional in OpenApiSpex — `oneOf` alone is sufficient for validation.
-6. **Determine precise types from the Ecto schema.** The view renders everything as JSON primitives (strings, integers, etc.), but the underlying Ecto schema in the Explorer app knows the real constraints. Read the Ecto schema module for the entity (under `apps/explorer/lib/explorer/chain/`) and check for:
-   - `Ecto.Enum` fields — these should become `%Schema{type: :string, enum: [...values...]}`, not just `type: :string`. Grep for `Ecto.Enum` in the Ecto schema to find them, and check the enum values defined there. **Every enum property requires a sync comment** — see `references/schema-conventions.md` section "Required: Ecto.Enum sync comments".
-   - Nullable fields — if the Ecto schema allows `nil`, the OpenAPI property should have `nullable: true`. Do not use `type: :null` or `anyOf: [%Schema{type: :null}, …]` — that's OpenAPI 3.1 syntax and invalid in 3.0. See `references/schema-conventions.md` section "Nullable fields".
-   - Integer vs string — if the Ecto field is an integer type but the view converts it to a string (e.g., for large numbers), use an appropriate schema like `IntegerString`.
-   See `references/schema-conventions.md` section "Determining property types from Ecto schemas" for more detail.
+5. **Model polymorphic sub-objects.** If Step 1 identified a property whose structure varies based on a discriminator field (e.g., a `data_availability` object that changes shape depending on `batch_data_container`), a single flat `%Schema{type: :object}` with only the common fields will be incomplete — the variant-specific fields won't be documented or validated. Use `oneOf` to declare each variant. See `references/schema-conventions.md` section "Polymorphic properties (`oneOf`)" for the structural pattern, the per-variant discriminator-constraint rule, and a concrete template. For existing precedent, see `transaction.ex` (`revert_reason` property).
+6. **Determine precise types from the Ecto schema.** The view layer is lossy — it renders everything as JSON primitives. Read the entity's Ecto schema (under `apps/explorer/lib/explorer/chain/`) to recover the real constraints: `Ecto.Enum` values, nullability, and integer-vs-string representation for large numbers. See `references/schema-conventions.md` §"Determining property types from Ecto schemas" for the full Ecto-to-OpenAPI mapping, the mandatory enum sync-comment format, and the OpenAPI-3.0 nullability rule (`nullable: true`, never `type: :null`).
 7. **Set `additionalProperties: false`** on object schemas — this is a project-wide convention that enables test-time enforcement.
    - **For non-negative integer properties** (block numbers, batch numbers, counts, indices, nonces), set `minimum: 0` to enforce the domain constraint at the validation level.
 8. **Set `required:`** to list all keys that the view always emits.
@@ -401,6 +371,7 @@ Use this to audit an existing declaration for correctness, completeness, and adh
 | `references/inspection-checklist.md` | You're running an audit of an existing declaration (Workflow C) |
 | `references/spec-generation-and-verification.md` | You need to generate the spec YAML, validate it, or inspect specific operations/schemas with oastools |
 | `references/oastools-audit-recipes.md` | You want to audit the generated spec for spec-wide convention drift or reuse candidates, without reading every source file |
+| `references/cache/leaf-schemas/catalog.md` | You need to pick a primitive leaf type (`General.AddressHash`, `General.IntegerString`, `General.Tag`, …) for a property or parameter — auto-generated by the `leaf-schemas-cataloger` agent; invoke it first if missing |
 
 ## Using subagents
 
